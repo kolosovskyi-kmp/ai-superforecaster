@@ -14,7 +14,8 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    # The 30-day score review alone can take eight minutes before artifact upload.
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,6 +33,7 @@ jobs:
       - name: Install existing review tool
         run: poetry install --no-interaction --no-root --with integrations
       - name: Review resolved forecasts only
+        timeout-minutes: 15
         run: poetry run bot-review review --resolved-since 30 --output review.json --summary review.md
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
