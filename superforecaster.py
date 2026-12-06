@@ -25,6 +25,7 @@ from forecasting_tools import (
     clean_indents,
 )
 
+from binary_evidence import RESEARCH_NOTE, ROLE_NOTE, TRIAL, evidence_arm
 from bot_helpers import (
     check_environment,
     print_run_summary_banner,
@@ -131,6 +132,8 @@ class EnsembleFutureEvalBot(SummerTemplateBot2026):
                 Fine print: {question.fine_print}
                 """
             )
+            if evidence_arm(question) == "matched":
+                prompt += "\n" + RESEARCH_NOTE
             researcher = self.get_llm("researcher")
             model = researcher.model if isinstance(researcher, GeneralLlm) else researcher
             research = await search_web(
@@ -144,13 +147,16 @@ class EnsembleFutureEvalBot(SummerTemplateBot2026):
     async def _role_forecast(
         self, question: BinaryQuestion, research: str, role: ForecastRole
     ) -> tuple[ForecastRole, float, str]:
+        instructions = role.instructions
+        if role.name == "base-rate" and evidence_arm(question) == "matched":
+            instructions += " " + ROLE_NOTE
         prompt = clean_indents(
             f"""
             You are the {role.name} member of an independent forecasting team.
             Do not imitate a consensus and do not assume other forecasters' answers.
 
             Your method:
-            {role.instructions}
+            {instructions}
 
             Question: {question.question_text}
             Background: {question.background_info}
@@ -267,12 +273,18 @@ async def run(mode: Literal["tournament", "metaculus_cup", "test_questions"]) ->
         enforce_window=mode == "tournament",
         skip_forecasted=bot.skip_previously_forecasted_questions,
     )
+    # Capture assignment before research, including attempts that later fail.
+    assignments = [
+        {"question_id": q.id_of_question, "arm": arm}
+        for q in selected_questions if (arm := evidence_arm(q)) is not None
+    ]
     metrics = {
         "started_utc": datetime.now(timezone.utc).isoformat(),
         "commit": os.getenv("GITHUB_SHA"), "run_id": os.getenv("GITHUB_RUN_ID"),
         "mode": mode, "publishing": publish, "selection": selection,
         "discovery_errors": discovery_errors,
         "strategy": "four-role-log-odds-v1",
+        "binary_evidence_trial": {"id": TRIAL, "assignments": assignments},
         "forecast_model": os.getenv("FORECAST_MODEL", "openrouter/openai/gpt-5-mini"),
         "research_model": os.getenv("RESEARCHER_MODEL", DEFAULT_RESEARCHER_MODEL),
         "parser_model": os.getenv("PARSER_MODEL", "openrouter/openai/gpt-5-mini"),
