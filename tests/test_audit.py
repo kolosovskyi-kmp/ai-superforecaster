@@ -4,9 +4,10 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import audit_bot
 
@@ -70,6 +71,43 @@ class AuditTests(unittest.TestCase):
                  patch.object(audit_bot, 'list_posts', side_effect=RuntimeError()), redirect_stdout(StringIO()):
                 with self.assertRaises(SystemExit):
                     audit_bot.main(preflight=True)
+
+    def test_rate_limited_project_keeps_full_audit_red_and_allows_independent_review(self):
+        limited = RuntimeError("rate limited")
+        limited.http_status = 429
+        for responses, partial in (([[], [], limited], True), ([limited, limited], False)):
+            with self.subTest(partial=partial), tempfile.TemporaryDirectory() as folder:
+                report_path, outputs = Path(folder)/'audit.json', Path(folder)/'outputs'
+                with patch.dict(os.environ, {'BOT_AUDIT_OUTPUT': str(report_path), 'GITHUB_OUTPUT': str(outputs),
+                                             'GITHUB_STEP_SUMMARY': ''}), \
+                     patch.object(audit_bot, 'get_json', side_effect=[{'data': {}}, {'id': 308654}]), \
+                     patch.object(audit_bot, 'list_posts', side_effect=responses), redirect_stdout(StringIO()):
+                    with self.assertRaises(SystemExit) as error:
+                        audit_bot.main()
+                self.assertEqual(error.exception.code, 1)
+                self.assertEqual(json.loads(report_path.read_text())['errors'][0]['http_status'], 429)
+                self.assertIn(f'partial_project_read={str(partial).lower()}\n', outputs.read_text())
+
+    def test_throttled_get_waits_for_seconds_or_http_date_and_recovers(self):
+        url = 'https://www.metaculus.com/api/posts/'
+        for hint, expected in [('38', 38), ('Thu, 01 Jan 1970 00:00:28 GMT', 28), ('invalid', 15)]:
+            with self.subTest(hint=hint):
+                error = HTTPError(url, 429, 'Too Many Requests', {'Retry-After': hint}, None)
+                with patch.object(audit_bot, 'urlopen', side_effect=[error, BytesIO(b'{}')]) as request, \
+                     patch.object(audit_bot.time, 'time', return_value=0), patch.object(audit_bot.time, 'sleep') as sleep:
+                    self.assertEqual(audit_bot.get_json(url, 'fake', 'Token'), {})
+                sleep.assert_called_once_with(expected)
+                self.assertEqual(request.call_count, 2)
+
+    def test_excessive_retry_after_defers_instead_of_retrying_early(self):
+        url = 'https://www.metaculus.com/api/posts/'
+        errors = [HTTPError(url, 429, 'Too Many Requests', {'Retry-After': '60'}, None) for _ in range(2)]
+        with patch.object(audit_bot, 'urlopen', side_effect=errors) as request, patch.object(audit_bot.time, 'sleep') as sleep:
+            with self.assertRaises(RuntimeError) as caught:
+                audit_bot.get_json(url, 'fake', 'Token')
+        self.assertEqual(caught.exception.http_status, 429)
+        self.assertEqual(request.call_count, 2)
+        sleep.assert_called_once_with(60)
 
     def test_transient_read_error_is_retried_but_auth_failure_is_not(self):
         from io import BytesIO

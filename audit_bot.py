@@ -2,10 +2,12 @@
 
 import argparse
 import json
+import math
 import os
 import time
 from collections import Counter
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -14,25 +16,47 @@ from urllib.request import Request, urlopen
 from operations import normalize_budget, utc
 
 
+def rate_limit_wait(retry_after, attempt):
+    """Respect delay-seconds or an HTTP-date; use slower backoff without a valid hint."""
+    value = (retry_after or "").strip()
+    if value.isascii() and value.isdigit():
+        # Treat huge integer strings as beyond our wait budget.
+        digits = value.lstrip("0")
+        return max(1, int(digits or "0")) if len(digits) <= 3 else math.inf
+    if value:
+        try:
+            when = parsedate_to_datetime(value)
+            if when.tzinfo is not None:
+                return max(1, math.ceil(when.timestamp() - time.time()))
+        except (TypeError, ValueError, OverflowError, OSError):
+            pass
+    return (15, 45)[attempt]
+
+
 def get_json(url, token, scheme):
     allowed = "https://www.metaculus.com/api/" if scheme == "Token" else "https://openrouter.ai/api/v1/"
     if not url.startswith(allowed):
         raise ValueError("Audit request outside the expected API")
     request = Request(url, headers={"Authorization": f"{scheme} {token}",
                                    "Accept": "application/json"}, method="GET")
+    waited = 0
     for attempt in range(3):
+        delay = (1, 3, 0)[attempt]
         try:
             with urlopen(request, timeout=15) as response:
                 return json.load(response)
         except HTTPError as exc:
-            if exc.code not in {429, 500, 502, 503, 504} or attempt == 2:
+            if exc.code == 429 and attempt < 2:
+                delay = rate_limit_wait((exc.headers or {}).get("Retry-After"), attempt)
+            if exc.code not in {429, 500, 502, 503, 504} or attempt == 2 or waited + delay > 90:
                 error = RuntimeError(f"Read-only API request returned HTTP {exc.code}")
                 error.http_status = exc.code
                 raise error from None
         except (URLError, TimeoutError):
             if attempt == 2:
                 raise RuntimeError("Read-only API unavailable after three attempts") from None
-        time.sleep((1, 3)[attempt])  # GET only; never retry a forecast submission.
+        time.sleep(delay)  # GET only; never retry a forecast submission.
+        waited += delay
 
 
 def list_posts(project, token, user_id=None):
@@ -161,13 +185,18 @@ def main(preflight=False):
             file.write("|---|---:|---:|---:|\n")
             for name, project in report.get("projects", {}).items():
                 file.write(f"| {name} | {project['forecasted_questions']} | {project['listed_questions']} | {project['missing_closed_nonpractice_title_count']} |\n")
-            file.write(f"\nOpen without forecast: **{len(pending)}**. Closed without forecast since {baseline.isoformat()}: **{len(recent_missing)}**.\n\n")
+            file.write(f"\nAmong successfully read projects: open without forecast: **{len(pending)}**. Closed without forecast since {baseline.isoformat()}: **{len(recent_missing)}**.\n\n")
             budget = report.get("budget", {})
             file.write(f"Remaining credit: **{budget.get('remaining_usd', 'unknown')} USD**; cumulative account spend: **{budget.get('spend_usd', 'unknown')} USD**.\n")
             if report["errors"]:
                 file.write(f"\nAPI check errors: {report['errors']}\n")
+    # Independent score review is safe after a partial project read, but never
+    # after identity failure, loss of all coverage, or an unexpected exception.
+    partial_project_read = bool(report.get("projects") and report["errors"]) and all(
+        error["area"] == "metaculus_project" for error in report["errors"])
     if os.getenv("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
+            file.write(f"partial_project_read={'true' if partial_project_read else 'false'}\n")
             file.write(f"has_pending={'true' if pending else 'false'}\n")
             file.write(f"pending_count={len(pending)}\n")
     metaculus_failed = any(error["area"] == "metaculus" for error in report["errors"])
