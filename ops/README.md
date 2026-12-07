@@ -19,9 +19,13 @@ final labels. This does not ask another LLM to infer or alter the probability.
    forecast, it skips installing the forecasting dependencies and running models.
    Fall and MiniBench reads are isolated: a failing series is marked **unknown**,
    while available questions from the other series proceed. Read-only requests
-   retry transient HTTP/network failures up to three attempts. Identity failure
+   retry transient HTTP/network failures up to three attempts. On HTTP 429
+   the audit honors `Retry-After` (up to 90 seconds of waiting per GET) or
+   waits 15 then 45 seconds if no valid hint is available. Longer requested
+   waits leave coverage unknown rather than retrying early. Identity failure
    or failure of both projects still stops the run. Full audits fail visibly on
-   incomplete coverage; preflight warns without blocking healthy projects.
+   incomplete coverage, but can still save the independent score review when
+   only one project was unavailable; preflight warns without blocking healthy projects.
 2. Only `PUBLISH_TO_METACULUS=true` enables tournament model calls. Technical
    dry runs must use the testing area; do not inspect active tournament predictions
    and then modify the bot in response to those predictions.

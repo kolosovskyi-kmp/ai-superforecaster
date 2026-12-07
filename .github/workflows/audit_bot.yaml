@@ -22,10 +22,15 @@ jobs:
         with:
           python-version: '3.11'
       - name: Read coverage and remaining credit
+        id: coverage
+        continue-on-error: true # Restore failure below after saving the independent score review.
         run: python audit_bot.py
         env:
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      - name: Stop on an incomplete audit unless only one project was unavailable
+        if: steps.coverage.outcome == 'failure' && steps.coverage.outputs.partial_project_read != 'true'
+        run: exit 1
       - uses: snok/install-poetry@v1
         with:
           virtualenvs-create: true
@@ -54,3 +59,8 @@ jobs:
             review.md
           if-no-files-found: ignore
           retention-days: 90
+      - name: Flag incomplete project coverage
+        if: ${{ !cancelled() && steps.coverage.outcome == 'failure' && steps.coverage.outputs.partial_project_read == 'true' }}
+        run: |
+          echo "::error::Project coverage is incomplete; see bot_audit.json for the unavailable project."
+          exit 1
