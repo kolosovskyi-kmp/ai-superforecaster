@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from web_research import DEFAULT_RESEARCHER_MODEL, search_web
+from web_research import DEFAULT_SPONSORED_MODEL, search_web
 
 
 class WebResearchTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class WebResearchTests(unittest.TestCase):
         self.urlopen = self.http.start()
         self.addCleanup(self.http.stop)
         self.result = {
-            "id": "test-generation", "model": "openai/gpt-5-mini",
+            "id": "test-generation", "model": "openai/gpt-5.4-mini",
             "choices": [{"finish_reason": "stop", "message": {
                 "content": "The latest observation is 42.",
                 "annotations": [{"type": "url_citation", "url_citation": {
@@ -36,7 +36,7 @@ class WebResearchTests(unittest.TestCase):
             "usage": {"cost": 0.012, "server_tool_use": {"web_search_requests": 1}},
         }
 
-    def run_research(self, model=DEFAULT_RESEARCHER_MODEL):
+    def run_research(self, model=DEFAULT_SPONSORED_MODEL):
         self.urlopen.return_value = io.BytesIO(json.dumps(self.result).encode())
         return asyncio.run(search_web("Research this question", model=model,
                                       question_url="https://www.metaculus.com/questions/45517"))
@@ -50,7 +50,7 @@ class WebResearchTests(unittest.TestCase):
         request = self.urlopen.call_args.args[0]
         body = json.loads(request.data)
         self.assertEqual(request.full_url, "https://openrouter.ai/api/v1/chat/completions")
-        self.assertEqual(body["model"], "openai/gpt-5-mini")
+        self.assertEqual(body["model"], "openai/gpt-5.4-mini")
         self.assertEqual(body["provider"], {"only": ["openai"], "allow_fallbacks": False})
         self.assertEqual(body["tools"][0]["type"], "openrouter:web_search")
         self.assertEqual(body["tools"][0]["parameters"]["engine"], "native")

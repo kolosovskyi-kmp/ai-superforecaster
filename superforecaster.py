@@ -36,7 +36,7 @@ from main import SummerTemplateBot2026
 from operations import budget_delta, question_key, read_budget, save_run, select_questions
 from probability_parsing import parse_final_probability
 from project_discovery import discover_open_questions
-from web_research import DEFAULT_RESEARCHER_MODEL, search_web
+from web_research import DEFAULT_SPONSORED_MODEL, search_web
 
 dotenv.load_dotenv()
 silence_noisy_dependencies()
@@ -243,15 +243,15 @@ async def run(mode: Literal["tournament", "metaculus_cup", "test_questions"]) ->
         extra_metadata_in_explanation=True,
         llms={
             "default": GeneralLlm(
-                model=os.getenv("FORECAST_MODEL", "openrouter/openai/gpt-5-mini"),
+                model=os.getenv("FORECAST_MODEL", DEFAULT_SPONSORED_MODEL),
                 temperature=0.35,
                 timeout=120,
                 allowed_tries=2,
             ),
             "researcher": os.getenv(
-                "RESEARCHER_MODEL", DEFAULT_RESEARCHER_MODEL
+                "RESEARCHER_MODEL", DEFAULT_SPONSORED_MODEL
             ),
-            "parser": os.getenv("PARSER_MODEL", "openrouter/openai/gpt-5-mini"),
+            "parser": os.getenv("PARSER_MODEL", DEFAULT_SPONSORED_MODEL),
         },
     )
     client = MetaculusClient()
@@ -285,9 +285,9 @@ async def run(mode: Literal["tournament", "metaculus_cup", "test_questions"]) ->
         "discovery_errors": discovery_errors,
         "strategy": "four-role-log-odds-v1",
         "binary_evidence_trial": {"id": TRIAL, "assignments": assignments},
-        "forecast_model": os.getenv("FORECAST_MODEL", "openrouter/openai/gpt-5-mini"),
-        "research_model": os.getenv("RESEARCHER_MODEL", DEFAULT_RESEARCHER_MODEL),
-        "parser_model": os.getenv("PARSER_MODEL", "openrouter/openai/gpt-5-mini"),
+        "forecast_model": os.getenv("FORECAST_MODEL", DEFAULT_SPONSORED_MODEL),
+        "research_model": os.getenv("RESEARCHER_MODEL", DEFAULT_SPONSORED_MODEL),
+        "parser_model": os.getenv("PARSER_MODEL", DEFAULT_SPONSORED_MODEL),
         "calibration_shrinkage": float(os.getenv("CALIBRATION_SHRINKAGE", "0.85")),
         "completed": 0, "failed": 0, "verified_posted": 0,
         "status": "started",

@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-DEFAULT_RESEARCHER_MODEL = "openrouter/openai/gpt-5-mini"
+DEFAULT_SPONSORED_MODEL = "openrouter/openai/gpt-5.4-mini"
 logger = logging.getLogger(__name__)
 
 
@@ -33,7 +33,7 @@ def _search_web(prompt: str, *, model: str, question_url: str) -> str:
     if not model.startswith("openai/") or ":" in model:
         raise ValueError(
             "RESEARCHER_MODEL must be a native-search-capable OpenAI model, "
-            "e.g. openrouter/openai/gpt-5-mini. The sponsored key does not "
+            "e.g. openrouter/openai/gpt-5.4-mini. The sponsored key does not "
             "allow Perplexity/Sonar."
         )
 
