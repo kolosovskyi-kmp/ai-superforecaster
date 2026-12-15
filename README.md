@@ -26,11 +26,13 @@ Required GitHub repository secrets:
 - `OPENROUTER_API_KEY`
 
 Research for **all question types** uses an explicit OpenRouter `openrouter:web_search`
-server tool with `openai/gpt-5-mini`, routed only to OpenAI. This works within the
+server tool with `openai/gpt-5.4-mini`, routed only to OpenAI. This works within the
 sponsored key's OpenAI provider allowance and needs no separate search key. A model
 name alone does not activate search. The bot rejects empty/truncated research,
 responses without API-supplied URL citations, and responses reporting zero searches.
 It never falls back to ungrounded research after a search failure.
+
+The research, forecast and parser roles default to the same model. When changing it, check the public OpenRouter endpoints for the direct OpenAI route and native web search. Record the model change when comparing experiment results across dates.
 
 Before/after OpenRouter account balances and publication checks are saved in
 `forecast_reports/run_metrics.json`. The observed charge delta may lag billing or
