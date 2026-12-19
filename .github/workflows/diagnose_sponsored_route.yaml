@@ -1,0 +1,67 @@
+name: Sponsored route diagnosis (one time)
+on:
+  pull_request:
+    types: [opened]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'diagnose/openrouter-402-2026-12-19'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Bounded synthetic route diagnostics (no Metaculus calls)
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request, urllib.error
+          key = os.environ.get("OPENROUTER_API_KEY", "")
+          if not key:
+              raise SystemExit("Missing key")
+          def req(path, body=None):
+              r = urllib.request.Request("https://openrouter.ai/api/v1/" + path, headers={"Authorization":"Bearer " + key, "Content-Type":"application/json"}, data=json.dumps(body).encode() if body is not None else None)
+              try:
+                  with urllib.request.urlopen(r,timeout=45) as resp:
+                      return resp.status,json.load(resp)
+              except urllib.error.HTTPError as e:
+                  try: return e.code,json.loads(e.read())
+                  except Exception: return e.code,{}
+          def budget():
+              code,data=req("key")
+              d=data.get("data",{})
+              print("BUDGET", code, json.dumps(d.get("effective_budget",{})))
+          def probe(model, search):
+              payload={"model":model,"provider":{"only":["openai"],"allow_fallbacks":False},"messages":[{"role":"user","content":"Use web search to identify NASA's official homepage, cite it, and answer in one sentence." if search else "Reply with the word OK."}],"max_tokens":512 if search else 32,"reasoning":{"effort":"low"}}
+              if search:
+                  payload.update(tools=[{"type":"openrouter:web_search","parameters":{"engine":"native","max_results":1,"max_uses":1}}],max_tool_calls=1)
+              try: status,data=req("chat/completions",payload)
+              except Exception as exc:
+                  print("PROBE",model,search,type(exc).__name__)
+                  return False
+              err=data.get("error") or {}
+              metadata=err.get("metadata") or {}
+              msg=str(err.get("message",""))
+              # Preserve the error category without exposing tokens, request data or raw provider payloads.
+              reason=("provider_billing" if "platform.openai.com" in msg else
+                      "credits" if "credit" in msg.lower() else "no_endpoint" if "endpoint" in msg.lower() else
+                      "other" if err else "")
+              ch=(data.get("choices") or [{}])[0]
+              message=ch.get("message") or {}
+              cited=any(a.get("type")=="url_citation" for a in message.get("annotations") or [])
+              print("PROBE",json.dumps({"model":model,"search":search,"http":status,"error_code":err.get("code"),"reason":reason,"provider":metadata.get("provider_name") or data.get("provider"),"id":data.get("id"),"finish":ch.get("finish_reason"),"cited":cited,"cost":(data.get("usage") or {}).get("cost")}))
+              return status==200 and not err and bool(message.get("content")) and (cited if search else True)
+          budget()
+          current=probe("openai/gpt-5.4-mini",True)
+          if not current:
+              probe("openai/gpt-5.4-mini",False)
+              for alternative in ("openai/gpt-5.4","openai/gpt-5.5"):
+                  if probe(alternative,True):
+                      probe(alternative,False)
+                      break
+          budget()
+          PY
